@@ -1,93 +1,96 @@
-# sistema-pdi
+# Sistema PDI (carga.uy)
 
+Nodo periférico simulado: **Plataforma de Interoperabilidad (PDI)**, en particular el *Servicio Básico de Información* de la DNIC, que entrega datos filiatorios de una persona a partir de su cédula. El componente central lo consulta por SOAP (R03) la primera vez que un ciudadano se autentica, para obtener sus datos y verificar que es mayor de edad.
 
+La PDI real no es pública y no hay un WSDL definido, así que este nodo tiene un **contrato propio** ([`wsdl/ServicioBasicoInformacion.wsdl`](wsdl/ServicioBasicoInformacion.wsdl)) que respeta la idea del servicio real: consulta por número de cédula y consulta de versión.
 
-## Getting started
+Stack: Node.js, TypeScript, Express, SOAP (`soap`), SQLite, Sequelize.
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
+## Instalar y correr
 ```
-cd existing_repo
-git remote add origin https://gitlab.fing.edu.uy/tse-06/sistema-pdi.git
-git branch -M main
-git push -uf origin main
+npm install
+npm run seed           # opcional: carga 5 personas de ejemplo
+npm run dev            # desarrollo (recarga automática)
+npm run build && npm start   # producción
+npm test
 ```
 
-## Integrate with your tools
+Variables de entorno:
 
-* [Set up project integrations](https://gitlab.fing.edu.uy/tse-06/sistema-pdi/-/settings/integrations)
+| Variable | Por defecto | Para qué |
+|---|---|---|
+| `PORT` | `3000` | Puerto HTTP |
+| `DB_PATH` | `./pdi.db` | Archivo SQLite (se crea al arrancar) |
+| `PUBLIC_URL` | `http://localhost:3000/ServicioBasicoInformacion` | URL pública del endpoint SOAP. Va en `soap:address` del WSDL: los clientes generados desde el WSDL llaman a esa dirección, así que **tiene que estar definida al desplegar** |
+| `PDI_PERSONAS` | vacío | Personas iniciales, mismo formato que en el núcleo: `cedula;nombre;apellido;aaaa-mm-dd`, varias separadas por `\|`. Se cargan (o reemplazan) en cada arranque |
+| `PDI_MODO`, `PDI_RETARDO_MS` | `normal`, `5000` | Modo de falla inicial (ver más abajo) |
+| `ADMIN_TOKEN` | vacío | Si está, las rutas `/admin` exigen el header `x-admin-token`. En producción (`NODE_ENV=production`) sin token las rutas `/admin` no se exponen |
 
-## Collaborate with your team
+## Contrato SOAP
+Endpoint: `POST /ServicioBasicoInformacion` · WSDL: `GET /ServicioBasicoInformacion?wsdl` · SOAP 1.1, document/literal, namespace `http://pdi.carga.uy/dnic/sbi/v1`.
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+**ObtenerPersona** — entrada `NroDocumento` (cédula, con o sin puntos y guion). Salida `Persona`: `NroDocumento` (solo dígitos), `PrimerNombre`, `SegundoNombre?`, `PrimerApellido`, `SegundoApellido?`, `FechaNacimiento` (`xsd:date`), `Sexo?` (`M`/`F`). Los elementos opcionales se omiten si no hay dato.
 
-## Test and Deploy
+**ObtenerVersion** — sin entrada; devuelve `Version`.
 
-Use the built-in continuous integration in GitLab.
+Errores: un `soap:Fault` con HTTP 500 (SOAP 1.1).
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+| `faultcode` | `ErrorServicio/Codigo` | Cuándo |
+|---|---|---|
+| `soap:Client` | `PERSONA_NO_ENCONTRADA` | La PDI no conoce esa cédula |
+| `soap:Client` | `DOCUMENTO_INVALIDO` | La cédula no tiene entre 6 y 8 dígitos (no se valida el dígito verificador) |
+| `soap:Server` | — | Falla interna (o falla simulada, ver abajo) |
 
-***
+Los `Client` son una respuesta válida del servicio (la cédula no existe), no una caída: el cliente no debe contarlos como falla de disponibilidad.
 
-# Editing this README
+Ejemplo:
+```
+curl -X POST http://localhost:3000/ServicioBasicoInformacion \
+  -H 'Content-Type: text/xml; charset=utf-8' \
+  -d '<e:Envelope xmlns:e="http://schemas.xmlsoap.org/soap/envelope/" xmlns:v1="http://pdi.carga.uy/dnic/sbi/v1"><e:Body><v1:ObtenerPersona><v1:NroDocumento>1.234.567-2</v1:NroDocumento></v1:ObtenerPersona></e:Body></e:Envelope>'
+```
+Respuesta:
+```xml
+<ObtenerPersonaResponse xmlns="http://pdi.carga.uy/dnic/sbi/v1"><Persona><NroDocumento>12345672</NroDocumento><PrimerNombre>Juan</PrimerNombre><SegundoNombre>Pablo</SegundoNombre><PrimerApellido>Pérez</PrimerApellido><SegundoApellido>Gómez</SegundoApellido><FechaNacimiento>1985-03-14</FechaNacimiento><Sexo>M</Sexo></Persona></ObtenerPersonaResponse>
+```
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+## Datos de personas
+`npm run seed` carga cinco personas inventadas (cédulas `12345672`, `23456783`, `34567894`, `45678905` y `56789016`); la última es menor de edad, para probar el rechazo del alta en el núcleo.
 
-## Suggestions for a good README
+Para tener tu propia cédula alcanza con poner en `PDI_PERSONAS` la misma variable que usás en el núcleo. También se pueden administrar en caliente (ver `ADMIN_TOKEN`):
+```
+curl -X POST http://localhost:3000/admin/personas -H 'Content-Type: application/json' \
+  -d '{"nroDocumento":"52200084","primerNombre":"Ana","primerApellido":"Gil","fechaNacimiento":"2000-02-29","sexo":"F"}'
+curl http://localhost:3000/admin/personas
+curl -X DELETE http://localhost:3000/admin/personas/52200084
+```
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+## Simular fallas (pruebas de resiliencia)
+El núcleo no debe caerse si la PDI no responde: tiene timeouts, reintentos y corte ante fallas sostenidas. Para probarlo, el modo del nodo se cambia sin reiniciarlo:
+```
+curl -X PUT http://localhost:3000/admin/falla -H 'Content-Type: application/json' -d '{"modo":"colgado"}'
+curl -X PUT http://localhost:3000/admin/falla -H 'Content-Type: application/json' -d '{"modo":"lento","retardoMs":8000}'
+curl -X PUT http://localhost:3000/admin/falla -H 'Content-Type: application/json' -d '{"modo":"normal"}'
+curl http://localhost:3000/admin/falla
+```
+| Modo | Efecto sobre los pedidos SOAP |
+|---|---|
+| `normal` | Responde bien |
+| `lento` | Responde bien después de `retardoMs` |
+| `error` | Responde 500 con un `soap:Fault` `Server` |
+| `colgado` | Recibe el pedido y nunca contesta |
 
-## Name
-Choose a self-explaining name for your project.
+El WSDL y `/health` siguen respondiendo en cualquier modo.
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+## Docker
+```
+docker build -t sistema-pdi .
+docker run -p 3000:3000 -v pdi-data:/data \
+  -e PUBLIC_URL=http://localhost:3000/ServicioBasicoInformacion \
+  -e PDI_PERSONAS='52200084;Ana;Gil;2000-02-29' \
+  -e ADMIN_TOKEN=cambiame sistema-pdi
+```
+Las personas cargadas por `/admin` o `npm run seed` viven en `/data/pdi.db` (volumen). Para un PaaS gratuito (R11) alcanza con definir `PORT` si la plataforma lo pide, `PUBLIC_URL` con la URL pública y `PDI_PERSONAS`; el HTTPS (R07) lo termina la plataforma.
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+## Conexión con el núcleo
+En el núcleo se configura con `PDI_URL` (el endpoint SOAP de arriba). Ver `.env.example` del backend.

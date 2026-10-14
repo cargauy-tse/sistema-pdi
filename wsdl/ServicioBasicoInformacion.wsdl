@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Contrato del Servicio Basico de Informacion (DNIC) tal como lo expone este nodo.
+  La PDI real no publica su WSDL, asi que este es un contrato propio que respeta
+  su idea (consulta de datos filiatorios por numero de cedula + consulta de
+  version). Estilo document/literal wrapped, SOAP 1.1 sobre HTTP.
+  El valor de soap:address/@location es el que se usa cuando no hay PUBLIC_URL
+  (ver README): con PUBLIC_URL se reemplaza al arrancar.
+-->
+<wsdl:definitions name="ServicioBasicoInformacion"
+    targetNamespace="http://pdi.carga.uy/dnic/sbi/v1"
+    xmlns:tns="http://pdi.carga.uy/dnic/sbi/v1"
+    xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+    xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+    xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+
+  <wsdl:types>
+    <xsd:schema targetNamespace="http://pdi.carga.uy/dnic/sbi/v1" elementFormDefault="qualified">
+
+      <!-- ObtenerPersona: datos filiatorios de una persona por numero de cedula -->
+      <xsd:element name="ObtenerPersona">
+        <xsd:complexType>
+          <xsd:sequence>
+            <!-- Cedula de identidad; se acepta con o sin puntos y guion (1.234.567-8, 12345678) -->
+            <xsd:element name="NroDocumento" type="xsd:string"/>
+          </xsd:sequence>
+        </xsd:complexType>
+      </xsd:element>
+
+      <xsd:element name="ObtenerPersonaResponse">
+        <xsd:complexType>
+          <xsd:sequence>
+            <xsd:element name="Persona" type="tns:PersonaType"/>
+          </xsd:sequence>
+        </xsd:complexType>
+      </xsd:element>
+
+      <xsd:complexType name="PersonaType">
+        <xsd:sequence>
+          <!-- Solo digitos, con el digito verificador -->
+          <xsd:element name="NroDocumento" type="xsd:string"/>
+          <xsd:element name="PrimerNombre" type="xsd:string"/>
+          <xsd:element name="SegundoNombre" type="xsd:string" minOccurs="0"/>
+          <xsd:element name="PrimerApellido" type="xsd:string"/>
+          <xsd:element name="SegundoApellido" type="xsd:string" minOccurs="0"/>
+          <xsd:element name="FechaNacimiento" type="xsd:date"/>
+          <xsd:element name="Sexo" minOccurs="0">
+            <xsd:simpleType>
+              <xsd:restriction base="xsd:string">
+                <xsd:enumeration value="M"/>
+                <xsd:enumeration value="F"/>
+              </xsd:restriction>
+            </xsd:simpleType>
+          </xsd:element>
+        </xsd:sequence>
+      </xsd:complexType>
+
+      <!-- ObtenerVersion: version del web service en uso -->
+      <xsd:element name="ObtenerVersion">
+        <xsd:complexType>
+          <xsd:sequence/>
+        </xsd:complexType>
+      </xsd:element>
+
+      <xsd:element name="ObtenerVersionResponse">
+        <xsd:complexType>
+          <xsd:sequence>
+            <xsd:element name="Version" type="xsd:string"/>
+          </xsd:sequence>
+        </xsd:complexType>
+      </xsd:element>
+
+      <!--
+        Detalle de los SOAP Fault de negocio (faultcode Client):
+          PERSONA_NO_ENCONTRADA  la PDI no conoce esa cedula
+          DOCUMENTO_INVALIDO     la cedula no tiene entre 6 y 8 digitos
+        Un fallo del propio servicio sale como Fault con faultcode Server.
+      -->
+      <xsd:element name="ErrorServicio">
+        <xsd:complexType>
+          <xsd:sequence>
+            <xsd:element name="Codigo" type="xsd:string"/>
+            <xsd:element name="Mensaje" type="xsd:string"/>
+          </xsd:sequence>
+        </xsd:complexType>
+      </xsd:element>
+    </xsd:schema>
+  </wsdl:types>
+
+  <wsdl:message name="ObtenerPersonaIn">
+    <wsdl:part name="parameters" element="tns:ObtenerPersona"/>
+  </wsdl:message>
+  <wsdl:message name="ObtenerPersonaOut">
+    <wsdl:part name="parameters" element="tns:ObtenerPersonaResponse"/>
+  </wsdl:message>
+  <wsdl:message name="ObtenerVersionIn">
+    <wsdl:part name="parameters" element="tns:ObtenerVersion"/>
+  </wsdl:message>
+  <wsdl:message name="ObtenerVersionOut">
+    <wsdl:part name="parameters" element="tns:ObtenerVersionResponse"/>
+  </wsdl:message>
+  <wsdl:message name="ErrorServicioFault">
+    <wsdl:part name="detail" element="tns:ErrorServicio"/>
+  </wsdl:message>
+
+  <wsdl:portType name="ServicioBasicoInformacionPortType">
+    <wsdl:operation name="ObtenerPersona">
+      <wsdl:input message="tns:ObtenerPersonaIn"/>
+      <wsdl:output message="tns:ObtenerPersonaOut"/>
+      <wsdl:fault name="ErrorServicio" message="tns:ErrorServicioFault"/>
+    </wsdl:operation>
+    <wsdl:operation name="ObtenerVersion">
+      <wsdl:input message="tns:ObtenerVersionIn"/>
+      <wsdl:output message="tns:ObtenerVersionOut"/>
+    </wsdl:operation>
+  </wsdl:portType>
+
+  <wsdl:binding name="ServicioBasicoInformacionSoap" type="tns:ServicioBasicoInformacionPortType">
+    <soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="ObtenerPersona">
+      <soap:operation soapAction="http://pdi.carga.uy/dnic/sbi/v1/ObtenerPersona"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+      <wsdl:fault name="ErrorServicio"><soap:fault name="ErrorServicio" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+    <wsdl:operation name="ObtenerVersion">
+      <soap:operation soapAction="http://pdi.carga.uy/dnic/sbi/v1/ObtenerVersion"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+
+  <wsdl:service name="ServicioBasicoInformacion">
+    <wsdl:port name="ServicioBasicoInformacionSoap" binding="tns:ServicioBasicoInformacionSoap">
+      <soap:address location="http://localhost:3000/ServicioBasicoInformacion"/>
+    </wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>
