@@ -108,7 +108,7 @@ docker run -p 3000:3000 -v pdi-data:/data \
   -e PDI_WSS_USUARIO=cargauy -e PDI_WSS_CLAVE=cambiame \
   -e ADMIN_TOKEN=cambiame sistema-pdi
 ```
-La imagen ya trae precargadas en `/data/pdi.db` las personas del build arg `PDI_SEED` (formato `PDI_PERSONAS`; se cambia con `docker build --build-arg PDI_SEED='...'`). Un volumen con nombre nuevo arranca con esos datos; uno que ya existía o un bind mount los tapan. Las personas cargadas por `/admin` o `npm run seed` viven en `/data/pdi.db` (volumen). Para un PaaS gratuito (R11) alcanza con definir `PORT` si la plataforma lo pide, `PUBLIC_URL` con la URL pública (https), `PDI_WSS_USUARIO`/`PDI_WSS_CLAVE` y `PDI_PERSONAS`; el HTTPS (R07) lo termina la plataforma.
+Las personas cargadas por `/admin` o `npm run seed` viven en `/data/pdi.db` (volumen). Para un PaaS gratuito (R11) alcanza con definir `PORT` si la plataforma lo pide, `PUBLIC_URL` con la URL pública (https), `PDI_WSS_USUARIO`/`PDI_WSS_CLAVE` y `PDI_PERSONAS`; el HTTPS (R07) lo termina la plataforma.
 
 ## Conexión con el núcleo
 En el núcleo se configura con `PDI_URL` (el endpoint SOAP de arriba) y, si el nodo exige autenticación, `PDI_USUARIO`/`PDI_CLAVE` con los mismos valores que `PDI_WSS_USUARIO`/`PDI_WSS_CLAVE`. Con credenciales el núcleo exige que `PDI_URL` sea https; contra un nodo local por http hay que poner `PDI_PERMITIR_HTTP=true`. El núcleo genera su cliente desde una copia de `wsdl/ServicioBasicoInformacion.wsdl` (`logica/src/main/resources/wsdl/`): si se cambia el contrato acá, hay que copiarlo allá. Ver `.env.example` del backend.
