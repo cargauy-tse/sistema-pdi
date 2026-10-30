@@ -6,6 +6,11 @@
   version). Estilo document/literal wrapped, SOAP 1.1 sobre HTTP.
   El valor de soap:address/@location es el que se usa cuando no hay PUBLIC_URL
   (ver README): con PUBLIC_URL se reemplaza al arrancar.
+  Autenticacion: si el nodo tiene credenciales configuradas (PDI_WSS_USUARIO y
+  PDI_WSS_CLAVE), cada pedido tiene que traer un encabezado WS-Security 1.0
+  wsse:Security/wsse:UsernameToken con wsse:Username y wsse:Password de tipo
+  PasswordText (UsernameToken Profile 1.0). La clave viaja en claro dentro del
+  mensaje: el transporte tiene que ser HTTPS.
 -->
 <wsdl:definitions name="ServicioBasicoInformacion"
     targetNamespace="http://pdi.carga.uy/dnic/sbi/v1"
@@ -74,6 +79,7 @@
         Detalle de los SOAP Fault de negocio (faultcode Client):
           PERSONA_NO_ENCONTRADA  la PDI no conoce esa cedula
           DOCUMENTO_INVALIDO     la cedula no tiene entre 6 y 8 digitos
+          NO_AUTORIZADO          falta el UsernameToken o las credenciales no son validas
         Un fallo del propio servicio sale como Fault con faultcode Server.
       -->
       <xsd:element name="ErrorServicio">

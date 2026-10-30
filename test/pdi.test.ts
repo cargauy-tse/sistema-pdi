@@ -1,15 +1,26 @@
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, describe, it } from "node:test";
-import { createClientAsync } from "soap";
+import { createClientAsync, WSSecurity } from "soap";
 import { crearNodo, type Nodo } from "../src/app";
 import { cargarDesdeDefinicion } from "../src/personas";
 import { Persona } from "../src/models/Persona";
+import { credencialesDesdeEntorno, PASSWORD_TEXT } from "../src/soap/seguridad";
 
 const NS = "http://pdi.carga.uy/dnic/sbi/v1";
 
-function sobre(cuerpo: string): string {
-  return `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:v1="${NS}"><soapenv:Body>${cuerpo}</soapenv:Body></soapenv:Envelope>`;
+const WSSE = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd";
+const PASSWORD_DIGEST =
+  "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest";
+
+function sobre(cuerpo: string, encabezado = ""): string {
+  return `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:v1="${NS}">${encabezado ? `<soapenv:Header>${encabezado}</soapenv:Header>` : ""}<soapenv:Body>${cuerpo}</soapenv:Body></soapenv:Envelope>`;
+}
+
+/** wsse:Security con un UsernameToken; tipo null = sin atributo Type. */
+function usernameToken(usuario: string, clave: string, tipo: string | null = PASSWORD_TEXT): string {
+  const type = tipo === null ? "" : ` Type="${tipo}"`;
+  return `<wsse:Security xmlns:wsse="${WSSE}" soapenv:mustUnderstand="1"><wsse:UsernameToken><wsse:Username>${usuario}</wsse:Username><wsse:Password${type}>${clave}</wsse:Password></wsse:UsernameToken></wsse:Security>`;
 }
 
 describe("nodo PDI (Servicio Básico de Información)", () => {
@@ -239,5 +250,102 @@ describe("configuración del nodo", () => {
       process.env.NODE_ENV = "test";
       await nodo.cerrar();
     }
+  });
+});
+
+describe("WS-Security (UsernameToken con PasswordText)", () => {
+  let nodo: Nodo;
+  let base: string;
+  const credenciales = { usuario: "cargauy", clave: "s3cr&to <x>" };
+  const obtener = `<v1:ObtenerPersona><v1:NroDocumento>12345672</v1:NroDocumento></v1:ObtenerPersona>`;
+
+  before(async () => {
+    nodo = await crearNodo({ dbPath: ":memory:", personas: "1.234.567-2;Juan;Pérez;1985-03-14", credenciales });
+    await new Promise<void>((r) => nodo.server.listen(0, r));
+    base = `http://localhost:${(nodo.server.address() as AddressInfo).port}`;
+  });
+
+  after(async () => {
+    await nodo.cerrar();
+  });
+
+  async function llamar(cuerpo: string, encabezado = "") {
+    return fetch(`${base}/ServicioBasicoInformacion`, {
+      method: "POST",
+      headers: { "Content-Type": "text/xml; charset=utf-8" },
+      body: sobre(cuerpo, encabezado),
+    });
+  }
+
+  const escapada = "s3cr&amp;to &lt;x&gt;";
+
+  it("con las credenciales correctas responde normalmente", async () => {
+    const r = await llamar(obtener, usernameToken("cargauy", escapada));
+    assert.equal(r.status, 200);
+    assert.match(await r.text(), /<PrimerNombre>Juan<\/PrimerNombre>/);
+  });
+
+  it("sin atributo Type se toma como PasswordText", async () => {
+    const r = await llamar(obtener, usernameToken("cargauy", escapada, null));
+    assert.equal(r.status, 200);
+  });
+
+  it("protege también ObtenerVersion", async () => {
+    assert.equal((await llamar(`<v1:ObtenerVersion/>`)).status, 500);
+    assert.equal((await llamar(`<v1:ObtenerVersion/>`, usernameToken("cargauy", escapada))).status, 200);
+  });
+
+  const rechazos: [string, string][] = [
+    ["sin encabezado", ""],
+    ["sin UsernameToken", `<wsse:Security xmlns:wsse="${WSSE}"/>`],
+    ["clave incorrecta", usernameToken("cargauy", "otra")],
+    ["usuario incorrecto", usernameToken("otro", escapada)],
+    ["clave vacía", usernameToken("cargauy", "")],
+    ["PasswordDigest (no soportado)", usernameToken("cargauy", escapada, PASSWORD_DIGEST)],
+  ];
+  for (const [caso, encabezado] of rechazos) {
+    it(`rechaza con Fault Client NO_AUTORIZADO: ${caso}`, async () => {
+      const r = await llamar(obtener, encabezado);
+      assert.equal(r.status, 500);
+      const xml = await r.text();
+      assert.match(xml, /<faultcode>soap:Client<\/faultcode>/);
+      assert.match(xml, /<Codigo>NO_AUTORIZADO<\/Codigo>/);
+      assert.doesNotMatch(xml, /Juan/);
+    });
+  }
+
+  it("un cliente SOAP estándar con WSSecurity PasswordText interopera", async () => {
+    const cliente = await createClientAsync(`${base}/ServicioBasicoInformacion?wsdl`);
+    cliente.setEndpoint(`${base}/ServicioBasicoInformacion`);
+    cliente.setSecurity(new WSSecurity(credenciales.usuario, credenciales.clave, { passwordType: "PasswordText" }));
+    const [res] = await cliente.ObtenerPersonaAsync({ NroDocumento: "12345672" });
+    assert.equal(res.Persona.PrimerNombre, "Juan");
+  });
+
+  it("el WSDL y /health siguen abiertos", async () => {
+    assert.equal((await fetch(`${base}/ServicioBasicoInformacion?wsdl`)).status, 200);
+    assert.equal((await fetch(`${base}/health`)).status, 200);
+  });
+});
+
+describe("credenciales desde el entorno", () => {
+  it("lee usuario y clave (la clave sin recortar)", () => {
+    assert.deepEqual(credencialesDesdeEntorno({ PDI_WSS_USUARIO: " cargauy ", PDI_WSS_CLAVE: " x " }), {
+      usuario: "cargauy",
+      clave: " x ",
+    });
+  });
+
+  it("sin ninguna en desarrollo no exige autenticación", () => {
+    assert.equal(credencialesDesdeEntorno({}), null);
+  });
+
+  it("falla si falta una de las dos", () => {
+    assert.throws(() => credencialesDesdeEntorno({ PDI_WSS_USUARIO: "cargauy" }), /van juntas/);
+    assert.throws(() => credencialesDesdeEntorno({ PDI_WSS_CLAVE: "x" }), /van juntas/);
+  });
+
+  it("en producción sin credenciales no arranca", () => {
+    assert.throws(() => credencialesDesdeEntorno({ NODE_ENV: "production" }), /producción/);
   });
 });

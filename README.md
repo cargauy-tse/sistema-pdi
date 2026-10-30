@@ -24,10 +24,26 @@ Variables de entorno:
 | `PUBLIC_URL` | `http://localhost:3000/ServicioBasicoInformacion` | URL pública del endpoint SOAP. Va en `soap:address` del WSDL: los clientes generados desde el WSDL llaman a esa dirección, así que **tiene que estar definida al desplegar** |
 | `PDI_PERSONAS` | vacío | Personas iniciales, mismo formato que en el núcleo: `cedula;nombre;apellido;aaaa-mm-dd`, varias separadas por `\|`. Se cargan (o reemplazan) en cada arranque |
 | `PDI_MODO`, `PDI_RETARDO_MS` | `normal`, `5000` | Modo de falla inicial (ver más abajo) |
+| `PDI_WSS_USUARIO`, `PDI_WSS_CLAVE` | vacío | Credenciales WS-Security que exige el servicio SOAP (ver [Autenticación](#autenticación-ws-security)). Van las dos o ninguna. Sin ellas el servicio queda abierto, salvo en producción (`NODE_ENV=production`), donde el nodo no arranca |
 | `ADMIN_TOKEN` | vacío | Si está, las rutas `/admin` exigen el header `x-admin-token`. En producción (`NODE_ENV=production`) sin token las rutas `/admin` no se exponen |
 
 ## Contrato SOAP
 Endpoint: `POST /ServicioBasicoInformacion` · WSDL: `GET /ServicioBasicoInformacion?wsdl` · SOAP 1.1, document/literal, namespace `http://pdi.carga.uy/dnic/sbi/v1`.
+
+### Autenticación (WS-Security)
+Con `PDI_WSS_USUARIO` y `PDI_WSS_CLAVE` definidas, cada pedido SOAP (las dos operaciones) tiene que traer en el `soap:Header` un `wsse:Security` con un `UsernameToken` (WS-Security 1.0, UsernameToken Profile 1.0) de tipo **PasswordText**:
+```xml
+<soapenv:Header>
+  <wsse:Security soapenv:mustUnderstand="1"
+      xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">
+    <wsse:UsernameToken>
+      <wsse:Username>cargauy</wsse:Username>
+      <wsse:Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordText">la-clave</wsse:Password>
+    </wsse:UsernameToken>
+  </wsse:Security>
+</soapenv:Header>
+```
+Si falta el `Type` se asume PasswordText; `PasswordDigest` no se acepta. La clave viaja **en claro** dentro del mensaje: el nodo tiene que publicarse solo por **HTTPS** (lo termina la plataforma, ver [Docker](#docker)), y el núcleo rechaza credenciales con una `PDI_URL` http salvo en desarrollo. El WSDL y `/health` no piden autenticación.
 
 **ObtenerPersona** — entrada `NroDocumento` (cédula, con o sin puntos y guion). Salida `Persona`: `NroDocumento` (solo dígitos), `PrimerNombre`, `SegundoNombre?`, `PrimerApellido`, `SegundoApellido?`, `FechaNacimiento` (`xsd:date`), `Sexo?` (`M`/`F`). Los elementos opcionales se omiten si no hay dato.
 
@@ -39,11 +55,12 @@ Errores: un `soap:Fault` con HTTP 500 (SOAP 1.1).
 |---|---|---|
 | `soap:Client` | `PERSONA_NO_ENCONTRADA` | La PDI no conoce esa cédula |
 | `soap:Client` | `DOCUMENTO_INVALIDO` | La cédula no tiene entre 6 y 8 dígitos (no se valida el dígito verificador) |
+| `soap:Client` | `NO_AUTORIZADO` | Falta el `UsernameToken` o las credenciales no son válidas |
 | `soap:Server` | — | Falla interna (o falla simulada, ver abajo) |
 
-Los `Client` son una respuesta válida del servicio (la cédula no existe), no una caída: el cliente no debe contarlos como falla de disponibilidad.
+`PERSONA_NO_ENCONTRADA` y `DOCUMENTO_INVALIDO` son una respuesta válida del servicio (la cédula no existe), no una caída: el cliente no debe contarlos como falla de disponibilidad. `NO_AUTORIZADO` es un error de configuración del cliente: reintentar no sirve.
 
-Ejemplo:
+Ejemplo (sin credenciales configuradas; con credenciales, agregar el `e:Header` de arriba):
 ```
 curl -X POST http://localhost:3000/ServicioBasicoInformacion \
   -H 'Content-Type: text/xml; charset=utf-8' \
@@ -88,9 +105,10 @@ docker build -t sistema-pdi .
 docker run -p 3000:3000 -v pdi-data:/data \
   -e PUBLIC_URL=http://localhost:3000/ServicioBasicoInformacion \
   -e PDI_PERSONAS='52200084;Ana;Gil;2000-02-29' \
+  -e PDI_WSS_USUARIO=cargauy -e PDI_WSS_CLAVE=cambiame \
   -e ADMIN_TOKEN=cambiame sistema-pdi
 ```
-Las personas cargadas por `/admin` o `npm run seed` viven en `/data/pdi.db` (volumen). Para un PaaS gratuito (R11) alcanza con definir `PORT` si la plataforma lo pide, `PUBLIC_URL` con la URL pública y `PDI_PERSONAS`; el HTTPS (R07) lo termina la plataforma.
+La imagen ya trae precargadas en `/data/pdi.db` las personas del build arg `PDI_SEED` (formato `PDI_PERSONAS`; se cambia con `docker build --build-arg PDI_SEED='...'`). Un volumen con nombre nuevo arranca con esos datos; uno que ya existía o un bind mount los tapan. Las personas cargadas por `/admin` o `npm run seed` viven en `/data/pdi.db` (volumen). Para un PaaS gratuito (R11) alcanza con definir `PORT` si la plataforma lo pide, `PUBLIC_URL` con la URL pública (https), `PDI_WSS_USUARIO`/`PDI_WSS_CLAVE` y `PDI_PERSONAS`; el HTTPS (R07) lo termina la plataforma.
 
 ## Conexión con el núcleo
-En el núcleo se configura con `PDI_URL` (el endpoint SOAP de arriba). Ver `.env.example` del backend.
+En el núcleo se configura con `PDI_URL` (el endpoint SOAP de arriba) y, si el nodo exige autenticación, `PDI_USUARIO`/`PDI_CLAVE` con los mismos valores que `PDI_WSS_USUARIO`/`PDI_WSS_CLAVE`. Con credenciales el núcleo exige que `PDI_URL` sea https; contra un nodo local por http hay que poner `PDI_PERMITIR_HTTP=true`. El núcleo genera su cliente desde una copia de `wsdl/ServicioBasicoInformacion.wsdl` (`logica/src/main/resources/wsdl/`): si se cambia el contrato acá, hay que copiarlo allá. Ver `.env.example` del backend.

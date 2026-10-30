@@ -9,7 +9,8 @@ import { ControlFallas, type EstadoFalla } from "./control";
 import { crearSequelize } from "./db";
 import { initPersona } from "./models/Persona";
 import { cargarDesdeDefinicion } from "./personas";
-import { servicios } from "./soap/servicio";
+import type { Credenciales } from "./soap/seguridad";
+import { crearServicios } from "./soap/servicio";
 
 export const RUTA_SOAP = "/ServicioBasicoInformacion";
 const WSDL = path.resolve(__dirname, "..", "wsdl", "ServicioBasicoInformacion.wsdl");
@@ -21,6 +22,8 @@ export type Opciones = {
   /** Personas iniciales, formato PDI_PERSONAS. */
   personas?: string;
   falla?: Partial<EstadoFalla>;
+  /** Credenciales WS-Security que exige el servicio SOAP; null o ausente = sin autenticación. */
+  credenciales?: Credenciales | null;
 };
 
 export type Nodo = {
@@ -57,7 +60,7 @@ export async function crearNodo(opts: Opciones = {}): Promise<Nodo> {
   }
   const server = http.createServer(app);
   await new Promise<void>((resolve, reject) => {
-    soapListen(app as never, { path: RUTA_SOAP, services: servicios, xml: wsdl, callback: (err: unknown) => (err ? reject(err) : resolve()) } as never);
+    soapListen(app as never, { path: RUTA_SOAP, services: crearServicios(opts.credenciales ?? null), xml: wsdl, callback: (err: unknown) => (err ? reject(err) : resolve()) } as never);
   });
 
   return {
