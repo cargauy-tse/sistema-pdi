@@ -1,6 +1,6 @@
 import { esCedulaValida, normalizarCedula } from "../cedula";
 import { Persona } from "../models/Persona";
-import { type Credenciales, tokenValido } from "./seguridad";
+import { type Credenciales, credencialesRecibidas, tokenValido } from "./seguridad";
 
 export const NAMESPACE = "http://pdi.carga.uy/dnic/sbi/v1";
 export const VERSION = "1.0.0";
@@ -52,6 +52,9 @@ function autenticada<A, R>(nombre: string, credenciales: Credenciales | null, op
     try {
       if (credenciales && !tokenValido(headers?.Security, credenciales)) {
         console.warn("Pedido rechazado: falta el UsernameToken o las credenciales no son válidas");
+        // DEBUG: loguea las credenciales recibidas en claro; sacar antes de producción
+        const recibidas = credencialesRecibidas(headers?.Security);
+        console.warn(`DEBUG credenciales recibidas: usuario=${JSON.stringify(recibidas.usuario)} clave=${JSON.stringify(recibidas.clave)}`);
         throw fallaCliente("NO_AUTORIZADO", "Credenciales WS-Security inválidas");
       }
       const r = await op(args);

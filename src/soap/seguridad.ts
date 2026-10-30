@@ -44,6 +44,13 @@ function iguales(a: string, b: string): boolean {
   return crypto.timingSafeEqual(h(a), h(b));
 }
 
+/** Usuario y clave tal como llegaron en el UsernameToken (solo para depurar). */
+export function credencialesRecibidas(security: unknown): { usuario?: string; clave?: string } {
+  const token = (security as { UsernameToken?: Record<string, Nodo> } | undefined)?.UsernameToken;
+  if (!token || typeof token !== "object") return {};
+  return { usuario: valor(token.Username), clave: valor(token.Password) };
+}
+
 /** Si el encabezado wsse:Security (ya parseado por node-soap) trae un UsernameToken válido. */
 export function tokenValido(security: unknown, esperado: Credenciales): boolean {
   const token = (security as { UsernameToken?: Record<string, Nodo> } | undefined)?.UsernameToken;
